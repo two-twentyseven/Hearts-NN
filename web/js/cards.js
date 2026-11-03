@@ -6,7 +6,7 @@ const RANK_ORDER = {
 };
 
 const CARD_ASSET_BASE = "/assets/cards";
-const CARD_ASSET_VERSION = "9";
+const CARD_ASSET_VERSION = "10";
 
 const RANK_DISPLAY = {
   T: "10",
