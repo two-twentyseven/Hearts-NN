@@ -147,6 +147,10 @@ export function createHandStripElement(cardId, options = {}) {
   card.appendChild(index);
 
   if (onClick && (selectable || legal)) {
+    card.setAttribute("role", "button");
+    card.tabIndex = 0;
+    const verb = legal ? "Play" : "Select";
+    card.setAttribute("aria-label", `${verb} ${rankLabel}${suitInfo.symbol}`);
     card.addEventListener("click", onClick);
   }
 

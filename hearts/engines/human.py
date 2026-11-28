@@ -1,6 +1,6 @@
 """Deterministic heuristic Hearts bot.
 
-Plays from ``EncodedObservation`` (the same public view as the net) plus a
+Plays from ``EncodedObservation`` (public information only) plus a
 legal mask. Heuristics follow common hold-round advice: count cards, flush or
 dump the Queen of Spades, duck point tricks, build voids, and stop an obvious
 moon. Passing uses a separate decision tree (spade security, then danger suits).
@@ -15,14 +15,11 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from hearts.cards import Card, Rank, Suit
+from hearts.cards import Card, Rank, Suit, card_from_id
 from hearts.config import GameConfig
-from hearts.encode import NONE_INDEX, POINTS_PER_ROUND, EncodedObservation, encode_state
-from hearts.env import HoldRoundEnv, card_from_id
-from hearts.model import legal_mask_from_cards
+from hearts.encode import NONE_INDEX, POINTS_PER_ROUND, EncodedObservation
 from hearts.rules import NUM_PLAYERS, legal_plays
-from hearts.state import DECK_SIZE, Phase
-from hearts.train.corpus import DecisionRecord, records_to_batch
+from hearts.state import DECK_SIZE
 
 # Diamonds, clubs, hearts, spades — used to break ties among equal ranks.
 _TIE_SUIT = {
@@ -51,8 +48,6 @@ __all__ = [
     "decode_observation",
     "select_card",
     "select_pass",
-    "policy_from_choice",
-    "play_heuristic_hold_round",
 ]
 
 
@@ -239,35 +234,6 @@ def select_card(obs: EncodedObservation, legal_mask: Tensor | np.ndarray) -> Car
         return _follow_card(view, legal)
     return _sluff_card(view, legal)
 
-
-def policy_from_choice(card: Card) -> Tensor:
-    """One-hot 52-way target for corpus imitation."""
-    pi = torch.zeros(DECK_SIZE, dtype=torch.float32)
-    pi[card.card_id] = 1.0
-    return pi
-
-
-def play_heuristic_hold_round(seed: int | None = None) -> dict[str, Tensor]:
-    """Play one hold round with four heuristic seats; return a corpus batch."""
-    env = HoldRoundEnv()
-    state = env.reset(seed=seed)
-    records: list[DecisionRecord] = []
-    while state.phase is Phase.PLAYING:
-        acting = state.current_player
-        legal = state.legal_moves_for(acting)
-        obs = encode_state(state, acting)
-        mask = legal_mask_from_cards(legal)
-        card = select_card(obs, mask)
-        records.append(
-            DecisionRecord(
-                obs=obs,
-                legal_mask=mask.clone(),
-                pi_target=policy_from_choice(card),
-                acting_player=acting,
-            )
-        )
-        state = env.step(card)
-    return records_to_batch(records, env.returns_by_player())
 
 
 def select_pass(hand: list[Card] | tuple[Card, ...]) -> list[Card]:

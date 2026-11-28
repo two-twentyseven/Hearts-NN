@@ -30,10 +30,19 @@ class Rank(Enum):
     ACE = 14
 
 
+_SUITS = list(Suit)
+_RANKS = list(Rank)
+
+
 @dataclass(frozen=True, order=True)
 class Card:
     rank: Rank
     suit: Suit
+
+    @classmethod
+    def from_id(cls, card_id: int) -> Card:
+        """Rebuild a Card from its canonical 0–51 id."""
+        return _CARDS_BY_ID[card_id]
 
     @property
     def suit_index(self) -> int:
@@ -79,6 +88,14 @@ class Card:
         if config.use_jack_of_diamonds and self.is_jack_of_diamonds:
             return -10
         return 0
+
+
+_CARDS_BY_ID: list[Card] = [Card(_RANKS[i % 13], _SUITS[i // 13]) for i in range(52)]
+
+
+def card_from_id(card_id: int) -> Card:
+    """Rebuild a Card from its canonical 0–51 id."""
+    return Card.from_id(card_id)
 
 
 class Deck:

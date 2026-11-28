@@ -41,6 +41,15 @@
           <h3 class="pass-pattern__title">Pass pattern</h3>
           <div class="pass-cycle" id="pass-pattern-cycle"></div>
         </div>
+        <div class="search-budget" id="search-budget">
+          <div class="search-budget__row">
+            <label class="search-budget__title" for="search-sims">Search</label>
+            <output class="search-budget__value" id="search-sims-value" for="search-sims">400</output>
+          </div>
+          <input id="search-sims" type="range" min="0" max="2000" step="10" value="400" aria-label="Search simulations">
+          <p class="search-budget__hint">Simulations on the next Omniscient move. 0 is the network only.</p>
+        </div>
+        <div id="puzzle-panel" class="puzzle-panel hidden"></div>
         <div class="scoreboard__table" id="score-table"></div>
       </aside>
 
@@ -106,6 +115,11 @@
               </fieldset>
               <p class="welcome-screen__hint">Server required: <code>uvicorn hearts.api.app:app --reload</code></p>
               <button id="btn-start" class="btn btn--action btn--large" type="button">Start game</button>
+              <div class="puzzle-picker">
+                <h3 class="puzzle-picker__title">Puzzles</h3>
+                <p class="puzzle-picker__hint">Endgames with every card face up, including the cards already taken. The other seats hand you points when they can.</p>
+                <div id="puzzle-list" class="puzzle-list"></div>
+              </div>
             </div>
           </div>
         </div>
@@ -141,6 +155,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/main.js?v=10"></script>
+  <script type="module" src="/js/main.js?v=14"></script>
 </body>
 </html>

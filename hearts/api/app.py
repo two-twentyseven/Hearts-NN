@@ -7,14 +7,16 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from hearts.perfect.agent import MAX_LIVE_SIMULATIONS, shared_bot
 
 from hearts.api.bot import advance_bots, advance_one_bot
 from hearts.api.game_store import DEFAULT_DIFFICULTY, OMNISCIENT_DIFFICULTY, store
 from hearts.api.replay import note_opening, note_play, payload as replay_payload, reset as reset_replay
 from hearts.api.serialize import card_to_id, cards_from_ids, card_from_id, state_for_viewer
 from hearts.config import GameConfig
-from hearts.perfect.agent import shared_bot
+from hearts.puzzles import load_puzzles, puzzle_by_name
 from hearts.rules import NUM_PLAYERS, pass_target
 from hearts.state import GameState, IllegalMoveError
 
@@ -60,13 +62,34 @@ class PlayRequest(BaseModel):
     card: str
 
 
+class TickRequest(BaseModel):
+    simulations: int | None = Field(default=None, ge=0, le=MAX_LIVE_SIMULATIONS)
+
+
 def _view(game_id: str, state: GameState) -> dict:
-    return state_for_viewer(
+    view = state_for_viewer(
         state,
         store.human_player,
         game_id=game_id,
         difficulty=store.difficulty(game_id),
     )
+    name = store.puzzle(game_id)
+    if name is None:
+        return view
+    puzzle = puzzle_by_name(name)
+    if puzzle is None:
+        return view
+    perfect = None
+    if state.last_round_scores is not None:
+        perfect = state.last_round_scores[store.human_player] == puzzle.hero_points
+    view["puzzle"] = {
+        "name": puzzle.name,
+        "skill": puzzle.skill,
+        "prompt": puzzle.prompt,
+        "hero_points": puzzle.hero_points,
+        "perfect": perfect,
+    }
+    return view
 
 
 def _bot_kwargs(game_id: str) -> dict:
@@ -121,7 +144,38 @@ def health() -> dict:
         "engine": "hearts",
         "omniscient_available": bot.available(),
         "omniscient_checkpoint": str(bot.checkpoint),
+        "omniscient_sims": bot.search_cfg.n_simulations,
+        "omniscient_sims_max": MAX_LIVE_SIMULATIONS,
     }
+
+
+@app.get("/api/puzzles")
+def list_puzzles() -> dict:
+    """The same records the benchmark loads, without the solved line."""
+    return {
+        "format": "hearts-position-v1",
+        "puzzles": [
+            {
+                "name": puzzle.name,
+                "skill": puzzle.skill,
+                "prompt": puzzle.prompt,
+                "hero_points": puzzle.hero_points,
+            }
+            for puzzle in load_puzzles()
+        ],
+    }
+
+
+@app.post("/api/puzzles/{name}")
+def start_puzzle(name: str) -> dict:
+    puzzle = puzzle_by_name(name)
+    if puzzle is None:
+        raise HTTPException(status_code=404, detail=f"Unknown puzzle: {name}")
+    state = puzzle.state()
+    game_id = store.create(state, difficulty="puzzle", puzzle=puzzle.name)
+    reset_replay(game_id)
+    note_opening(game_id, state)
+    return _save_and_view(game_id, state)
 
 
 @app.post("/api/games")
@@ -229,10 +283,11 @@ def play_card(game_id: str, body: PlayRequest) -> dict:
 
 
 @app.post("/api/games/{game_id}/tick")
-def tick_bot(game_id: str) -> dict:
+def tick_bot(game_id: str, body: TickRequest | None = None) -> dict:
     state = _get_state(game_id)
     before = state
-    state, action = advance_one_bot(state, **_bot_kwargs(game_id))
+    sims = None if body is None else body.simulations
+    state, action = advance_one_bot(state, **_bot_kwargs(game_id), n_simulations=sims)
     if action is not None and action.get("type") == "play":
         note_play(game_id, before, state, action["player"], action["card"])
     return _save_and_view(game_id, state, action=action)
@@ -240,6 +295,11 @@ def tick_bot(game_id: str) -> dict:
 
 @app.post("/api/games/{game_id}/next-round")
 def next_round(game_id: str) -> dict:
+    if store.puzzle(game_id) is not None:
+        raise HTTPException(
+            status_code=400,
+            detail={"reason": "PUZZLE", "message": "Puzzles do not deal another hand"},
+        )
     state = _get_state(game_id)
     try:
         state = state.deal_new_round()
@@ -263,4 +323,4 @@ if WEB_DIR.exists():
 
 @app.get("/")
 def index() -> FileResponse:
-    return FileResponse(WEB_DIR / "index.html")
+    return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})

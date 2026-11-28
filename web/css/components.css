@@ -42,6 +42,47 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.search-budget {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.search-budget__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.search-budget__title {
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.search-budget__value {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.search-budget input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.search-budget__hint {
+  margin-top: 6px;
+  font-size: 0.6875rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
 .pass-pattern__title {
   font-size: 0.6875rem;
   text-transform: uppercase;
@@ -87,6 +128,79 @@
 .pass-cycle__label { line-height: 1.2; }
 
 .scoreboard__table { font-size: 0.8125rem; }
+
+.puzzle-panel {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.puzzle-panel__prompt,
+.puzzle-panel__goal {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.puzzle-panel__goal {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.puzzle-panel__title {
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  font-weight: 600;
+  margin: 12px 0 8px;
+}
+
+.taken-seat {
+  margin-bottom: 10px;
+}
+
+.taken-seat__name {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 4px;
+}
+
+.taken-seat__cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.taken-chip {
+  font-size: 0.6875rem;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.taken-chip--point {
+  background: var(--danger-muted);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.taken-chip--empty {
+  color: var(--text-muted);
+  background: transparent;
+  padding-left: 0;
+}
+
+.puzzle-verdict {
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 12px;
+}
 
 .score-row {
   display: grid;

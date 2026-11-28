@@ -76,6 +76,76 @@ export function renderTrickPiles(state) {
   }
 }
 
+function capturedPoints(cards) {
+  return cards.reduce((total, cardId) => {
+    if (cardId[1] === "H") return total + 1;
+    if (cardId === "QS") return total + 13;
+    return total;
+  }, 0);
+}
+
+function chipText(cardId) {
+  const rank = cardId[0] === "T" ? "10" : cardId[0];
+  const symbol = { C: "♣", D: "♦", H: "♥", S: "♠" }[cardId[1]] || cardId[1];
+  return `${rank}${symbol}`;
+}
+
+export function renderPuzzlePanel(state) {
+  const panel = document.getElementById("puzzle-panel");
+  const board = document.getElementById("scoreboard");
+  if (!panel) return;
+  const puzzle = state?.puzzle;
+  panel.classList.toggle("hidden", !puzzle);
+  board?.classList.toggle("scoreboard--puzzle", Boolean(puzzle));
+  panel.replaceChildren();
+  if (!puzzle) return;
+
+  const prompt = document.createElement("p");
+  prompt.className = "puzzle-panel__prompt";
+  prompt.textContent = puzzle.prompt;
+  const goal = document.createElement("p");
+  goal.className = "puzzle-panel__goal";
+  goal.textContent = `The others hand you points when they can. Perfect play scores ${puzzle.hero_points}.`;
+  const title = document.createElement("h3");
+  title.className = "puzzle-panel__title";
+  title.textContent = "Already taken";
+  panel.append(prompt, goal, title);
+
+  const names = state.players || ["You", "West", "North", "East"];
+  for (const seat of [0, 1, 2, 3]) {
+    const cards = state.tricks_won?.[seat] || [];
+    const block = document.createElement("div");
+    block.className = "taken-seat";
+    const heading = document.createElement("div");
+    heading.className = "taken-seat__name";
+    const points = capturedPoints(cards);
+    heading.textContent = points ? `${names[seat]} · ${points}` : names[seat];
+    const row = document.createElement("div");
+    row.className = "taken-seat__cards";
+    if (cards.length === 0) {
+      const empty = document.createElement("span");
+      empty.className = "taken-chip taken-chip--empty";
+      empty.textContent = "none";
+      row.appendChild(empty);
+    } else {
+      const point = (cardId) => cardId[1] === "H" || cardId === "QS";
+      const ordered = [
+        ...sortCardIds(cards.filter(point)),
+        ...sortCardIds(cards.filter((cardId) => !point(cardId))),
+      ];
+      ordered.forEach((cardId) => {
+        const chip = document.createElement("span");
+        const point = cardId[1] === "H" || cardId === "QS";
+        chip.className = `taken-chip${point ? " taken-chip--point" : ""}`;
+        chip.textContent = chipText(cardId);
+        row.appendChild(chip);
+      });
+    }
+    block.append(heading, row);
+    panel.appendChild(block);
+  }
+}
+
 export function renderPlayerLabels(state) {
   for (const seat of [0, 1, 2, 3]) {
     const label = document.getElementById(SEAT_TO_LABEL[seat]);

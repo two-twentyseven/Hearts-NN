@@ -1,22 +1,15 @@
 from __future__ import annotations
 
 import numpy as np
-import torch
 
 from hearts.cards import Card, Deck, Rank, Suit
 from hearts.config import GameConfig
 from hearts.encode import encode_state
-from hearts.env import HoldRoundEnv
-from hearts.human_bot import (
-    decode_observation,
-    play_heuristic_hold_round,
-    policy_from_choice,
-    select_card,
-    select_pass,
-)
-from hearts.model import legal_mask_from_cards
+from hearts.engines.human import decode_observation, select_card, select_pass
+from hearts.legal import legal_mask_from_cards
+from hearts.perfect.game import new_hold_round
 from hearts.rules import NUM_PLAYERS
-from hearts.state import DECK_SIZE, GameState, PassDirection, Phase
+from hearts.state import GameState, PassDirection, Phase
 from test_encode import _mid_round_state
 
 
@@ -159,20 +152,19 @@ def test_decode_mid_round_fixture() -> None:
 
 def test_full_round_stays_legal_and_terminates() -> None:
     for seed in (0, 1, 7, 21, 99):
-        env = HoldRoundEnv()
-        state = env.reset(seed=seed)
+        state = new_hold_round(seed=seed)
         steps = 0
-        while not env.is_terminal:
+        while state.phase is Phase.PLAYING:
             legal = state.legal_moves_for()
             assert legal
             card = _bot_choice(state)
             assert card in legal
-            state = env.step(card)
+            state = state.play_card(state.current_player, card)
             steps += 1
         assert steps == 52
-        assert env.round_scores is not None
-        assert len(env.round_scores) == NUM_PLAYERS
-        assert sum(env.round_scores) in (26, 78)  # normal, or moon (26*3)
+        assert state.last_round_scores is not None
+        assert len(state.last_round_scores) == NUM_PLAYERS
+        assert sum(state.last_round_scores) in (26, 78)  # normal, or moon (26*3)
 
 
 def test_sluff_dumps_qs_when_someone_else_is_winning() -> None:
@@ -317,31 +309,8 @@ def test_moon_stop_takes_a_heart_when_one_opponent_has_all_points() -> None:
     assert choice != four_hearts
 
 
-def test_play_heuristic_hold_round_batch_shapes() -> None:
-    batch = play_heuristic_hold_round(seed=5)
-    n = batch["z"].shape[0]
-    assert n == NUM_PLAYERS * 13
-    assert batch["pi_target"].shape == (n, DECK_SIZE)
-    assert batch["legal_mask"].shape == batch["pi_target"].shape
-    assert torch.allclose(batch["pi_target"].sum(dim=1), torch.ones(n))
-    chosen = batch["pi_target"].argmax(dim=1)
-    assert torch.all(batch["legal_mask"][torch.arange(n), chosen])
-    assert torch.all(batch["pi_target"].max(dim=1).values == 1.0)
-    assert batch["acting_player"].shape == (n,)
-    assert batch["z"].ndim == 1
-
-
-def test_policy_from_choice_is_one_hot() -> None:
-    card = c(Rank.QUEEN, Suit.SPADES)
-    pi = policy_from_choice(card)
-    assert pi.shape == (DECK_SIZE,)
-    assert float(pi.sum()) == 1.0
-    assert float(pi[card.card_id]) == 1.0
-
-
 def test_select_card_is_deterministic() -> None:
-    env = HoldRoundEnv()
-    state = env.reset(seed=3)
+    state = new_hold_round(seed=3)
     obs = encode_state(state, state.current_player)
     mask = legal_mask_from_cards(state.legal_moves_for())
     assert select_card(obs, mask) == select_card(obs, mask)

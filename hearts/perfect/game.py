@@ -2,19 +2,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from hearts.cards import Card, Deck, Rank, Suit
+from hearts.cards import Card, Deck, card_from_id
 from hearts.config import GameConfig
 from hearts.rules import CARDS_PER_HAND, NUM_PLAYERS, PassDirection, two_of_clubs_holder
-from hearts.state import DECK_SIZE, GameState, Phase, _blank_card_play_tricks, _blank_trick_leaders
-
-_SUITS = list(Suit)
-_RANKS = list(Rank)
-_CARDS_BY_ID: list[Card] = [Card(_RANKS[i % 13], _SUITS[i // 13]) for i in range(DECK_SIZE)]
-
-
-def card_from_id(card_id: int) -> Card:
-    """Rebuild a Card from its canonical 0-51 id."""
-    return _CARDS_BY_ID[card_id]
+from hearts.state import GameState, Phase, _blank_card_play_tricks, _blank_trick_leaders
 
 
 def new_hold_round(seed: int | None = None, config: GameConfig | None = None) -> GameState:

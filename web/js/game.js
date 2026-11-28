@@ -8,6 +8,7 @@ import {
   renderStatusBanner,
   renderTrick,
   renderTrickPiles,
+  renderPuzzlePanel,
 } from "./layout.js";
 import {
   bindPassButton,
@@ -44,6 +45,21 @@ let revealHands = false;
 let reviewCursor = 0;
 let atLive = true;
 let seenRound = null;
+
+function searchSimulations() {
+  const input = document.getElementById("search-sims");
+  const max = Number(input?.max) || 2000;
+  const n = Number(input?.value);
+  if (!Number.isFinite(n)) return 400;
+  return Math.max(0, Math.min(max, Math.round(n)));
+}
+
+function syncSearchBudget() {
+  const input = document.getElementById("search-sims");
+  const output = document.getElementById("search-sims-value");
+  if (!input || !output) return;
+  output.textContent = String(searchSimulations());
+}
 
 function selectedDifficulty() {
   const checked = document.querySelector('input[name="difficulty"]:checked');
@@ -125,10 +141,11 @@ function viewFromFrame(live, frame) {
     trick_number: frame.trick_number,
     current_trick: frame.current_trick,
     tricks_won_counts: frame.tricks_won_counts,
+    tricks_won: frame.tricks_won || live.tricks_won,
     hearts_broken: frame.hearts_broken,
     pass_submitted: [true, true, true, true],
     messages,
-    reveal_hands: revealHands,
+    reveal_hands: Boolean(live.puzzle) || revealHands,
     reviewing: true,
     review_actor: actor,
     review_card: frame.card,
@@ -138,11 +155,11 @@ function viewFromFrame(live, frame) {
 
 function presentedState(live) {
   if (atLive) {
-    return { ...live, reveal_hands: revealHands, reviewing: false };
+    return { ...live, reveal_hands: Boolean(live.puzzle) || revealHands, reviewing: false };
   }
   const steps = timeline(live);
   const frame = steps[reviewCursor];
-  if (!frame) return { ...live, reveal_hands: revealHands, reviewing: false };
+  if (!frame) return { ...live, reveal_hands: Boolean(live.puzzle) || revealHands, reviewing: false };
   return viewFromFrame(live, frame);
 }
 
@@ -154,8 +171,10 @@ function updateReviewControls() {
   if (back) back.disabled = busy || !currentState || reviewCursor <= 0;
   if (forward) forward.disabled = busy || !currentState || reviewCursor >= steps.length;
   if (reveal) {
-    reveal.setAttribute("aria-pressed", revealHands ? "true" : "false");
-    reveal.textContent = revealHands ? "Hide hands" : "Reveal hands";
+    const handsOpen = Boolean(currentState?.puzzle) || revealHands;
+    reveal.classList.toggle("hidden", Boolean(currentState?.puzzle));
+    reveal.setAttribute("aria-pressed", handsOpen ? "true" : "false");
+    reveal.textContent = handsOpen ? "Hide hands" : "Reveal hands";
   }
 }
 
@@ -175,7 +194,9 @@ function render(state) {
   syncReviewCursor(state);
   const table = presentedState(state);
   const modalOpen = atLive && (state.phase === "ROUND_OVER" || state.phase === "GAME_OVER");
-  setChromeVisibility({ gameActive: true, hideNewGame: modalOpen });
+  const tableEl = document.getElementById("table");
+  if (tableEl) tableEl.classList.toggle("table--puzzle", Boolean(state.puzzle));
+  setChromeVisibility({ gameActive: true, hideNewGame: modalOpen, puzzle: Boolean(state.puzzle) });
   renderPlayerLabels(table);
   renderOpponentHands(table);
   renderTrick(table);
@@ -184,6 +205,7 @@ function render(state) {
   renderStatusBanner(table);
   renderGameChrome(table);
   renderScoreboard(state);
+  renderPuzzlePanel(table);
   renderHumanHand(table, handlePlayCard);
   updatePassButton(atLive ? state : table);
   updateReviewControls();
@@ -225,7 +247,7 @@ async function advanceBotTurns() {
     && currentState.current_player !== currentState.viewer
   ) {
     await wait(320);
-    const state = await api.tickGame(gameId);
+    const state = await api.tickGame(gameId, searchSimulations());
     if (!state.action) break;
     await animateAction(state.action);
     await applyState(state);
@@ -289,10 +311,13 @@ function returnToWelcome() {
   resetPassingSelection();
   hideAllModals();
   renderEmptyScoreboard();
+  renderPuzzlePanel(null);
+  document.getElementById("table")?.classList.remove("table--puzzle");
   showWelcome(true);
   setChromeVisibility({ gameActive: false });
   setStatusText("Click Start Game to begin");
   syncDifficultyHint();
+  refreshPuzzles();
 }
 
 async function handlePass() {
@@ -322,6 +347,10 @@ async function handlePlayCard(cardId) {
 
 async function handleNextRound() {
   if (!atLive || !gameId) return;
+  if (currentState?.puzzle) {
+    returnToWelcome();
+    return;
+  }
 
   await runAction(
     async () => {
@@ -331,6 +360,58 @@ async function handleNextRound() {
     },
     { continueBots: true, showOverlay: false },
   );
+}
+
+async function startPuzzle(name) {
+  resetReviewCursor();
+  await runAction(async () => {
+    resetPassingSelection();
+    hideAllModals();
+    await api.checkConnection();
+    return api.startPuzzle(name);
+  });
+}
+
+function renderPuzzleList(puzzles, note) {
+  const list = document.getElementById("puzzle-list");
+  if (!list) return;
+  list.replaceChildren();
+  if (note) {
+    const message = document.createElement("p");
+    message.className = "puzzle-list__note";
+    message.textContent = note;
+    list.appendChild(message);
+    return;
+  }
+  for (const puzzle of puzzles) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "puzzle-item";
+    const title = document.createElement("span");
+    title.className = "puzzle-item__title";
+    title.textContent = puzzle.skill;
+    const body = document.createElement("span");
+    body.className = "puzzle-item__prompt";
+    body.textContent = puzzle.prompt;
+    const score = document.createElement("span");
+    score.className = "puzzle-item__score";
+    score.textContent = `${puzzle.hero_points} pts`;
+    button.append(title, body, score);
+    button.addEventListener("click", () => {
+      if (!busy) startPuzzle(puzzle.name);
+    });
+    list.appendChild(button);
+  }
+}
+
+async function refreshPuzzles() {
+  try {
+    await api.checkConnection();
+    const catalog = await api.listPuzzles();
+    renderPuzzleList(catalog.puzzles || []);
+  } catch {
+    renderPuzzleList([], "Puzzles load once the server is running.");
+  }
 }
 
 async function connectAndStart() {
@@ -374,6 +455,14 @@ export function initGame() {
   document.querySelectorAll('input[name="difficulty"]').forEach((input) => {
     input.addEventListener("change", syncDifficultyHint);
   });
+  document.getElementById("search-sims")?.addEventListener("input", syncSearchBudget);
+  api.health().then((info) => {
+    const input = document.getElementById("search-sims");
+    if (!input || !info) return;
+    if (Number.isFinite(info.omniscient_sims_max)) input.max = String(info.omniscient_sims_max);
+    if (Number.isFinite(info.omniscient_sims)) input.value = String(info.omniscient_sims);
+    syncSearchBudget();
+  }).catch(() => {});
 
   renderEmptyScoreboard();
   setChromeVisibility({ gameActive: false });
@@ -381,4 +470,5 @@ export function initGame() {
   showWelcome(true);
   setStatusText("Click Start Game to begin");
   syncDifficultyHint();
+  refreshPuzzles();
 }

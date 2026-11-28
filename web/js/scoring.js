@@ -76,6 +76,21 @@ export function renderRoundModal(state) {
     `;
     body.appendChild(row);
   });
+
+  const next = document.getElementById("btn-next-round");
+  if (!state.puzzle) {
+    if (next) next.textContent = "Next hand";
+    return;
+  }
+  const verdict = document.createElement("p");
+  verdict.className = "puzzle-verdict";
+  const yours = state.last_round_scores[0];
+  const perfect = state.puzzle.hero_points;
+  verdict.textContent = yours === perfect
+    ? `Perfect play. You scored ${yours}.`
+    : `You scored ${yours}. Perfect play scores ${perfect}.`;
+  body.prepend(verdict);
+  if (next) next.textContent = "Back to puzzles";
 }
 
 export function renderGameOverModal(state) {

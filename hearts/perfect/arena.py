@@ -9,12 +9,15 @@ from typing import Protocol
 import numpy as np
 import torch
 
-from hearts.perfect.encode import encode_perfect, legal_mask_for
+from hearts.perfect.fast import from_game_state
 from hearts.perfect.game import card_from_id, is_round_over, new_hold_round
-from hearts.perfect.mcts import MCTSConfig, run_mcts
-from hearts.perfect.model import PerfectNet, load_checkpoint, predict
+from hearts.perfect.model import PerfectNet, load_checkpoint
+from hearts.perfect.regimes import Regime
+from hearts.perfect.search import NetEvaluator, SearchConfig, Searcher
 from hearts.rules import NUM_PLAYERS
 from hearts.state import GameState
+
+REGIME_CHOICES = ("self_interest", "paranoid", "attack")
 
 
 class Agent(Protocol):
@@ -32,6 +35,21 @@ class RandomAgent:
         return int(legal[rng.integers(len(legal))].card_id)
 
 
+class HumanAgent:
+    """The hand-written heuristic player from ``hearts.engines.human`` (public information only)."""
+
+    name = "human"
+
+    def choose(self, state: GameState, rng: np.random.Generator) -> int:
+        from hearts.encode import encode_state
+        from hearts.engines.human import select_card
+        from hearts.legal import legal_mask_from_cards
+
+        legal = state.legal_moves_for(state.current_player)
+        obs = encode_state(state, state.current_player)
+        return int(select_card(obs, legal_mask_from_cards(legal)).card_id)
+
+
 class PolicyAgent:
     """Greedy raw policy head, no search."""
 
@@ -39,23 +57,58 @@ class PolicyAgent:
 
     def __init__(self, net: PerfectNet) -> None:
         self.net = net.eval()
+        self.evaluator = NetEvaluator(self.net)
 
     @torch.inference_mode()
     def choose(self, state: GameState, rng: np.random.Generator) -> int:
-        acting = state.current_player
-        priors, _ = predict(self.net, [encode_perfect(state, acting)], [legal_mask_for(state, acting)])
+        priors, _ = self.evaluator.evaluate([from_game_state(state)], [Regime.self_interest()])
         return int(np.argmax(priors[0]))
 
 
 class MCTSAgent:
-    def __init__(self, net: PerfectNet, cfg: MCTSConfig, name: str = "mcts") -> None:
+    """Search-driven player (``hearts.perfect.search``).
+
+    ``regime``: ``"self_interest"`` (default), ``"paranoid"`` (defend the acting seat against
+    everyone), or ``"attack"`` (maximize the points of ``target_seat``, which the arena sets
+    per game to a seat of the other side).
+    """
+
+    def __init__(
+        self,
+        net: PerfectNet,
+        cfg: SearchConfig | None = None,
+        name: str = "mcts",
+        *,
+        regime: str = "self_interest",
+        seed: int | None = None,
+        backend: str = "c",
+    ) -> None:
+        if regime not in REGIME_CHOICES:
+            raise ValueError(f"regime must be one of {REGIME_CHOICES}")
         self.net = net.eval()
-        self.cfg = cfg
+        self.cfg = cfg or SearchConfig()
         self.name = name
+        self.regime = regime
+        self.target_seat: int | None = None
+        self.searcher = Searcher(self.net, self.cfg, seed=seed, backend=backend)
+
+    def set_target(self, seat: int | None) -> None:
+        self.target_seat = seat
+        self.searcher.reset()
+
+    def _regime_for(self, acting: int) -> Regime:
+        if self.regime == "self_interest":
+            return Regime.self_interest()
+        if self.regime == "paranoid":
+            return Regime.versus(acting)
+        if self.target_seat is None:
+            raise RuntimeError("attack regime needs a target seat (arena sets it per game)")
+        return Regime.versus(self.target_seat)
 
     def choose(self, state: GameState, rng: np.random.Generator) -> int:
-        result = run_mcts(state, self.net, self.cfg, rng, add_noise=False)
-        return int(np.argmax(result.visit_counts))
+        fs = from_game_state(state)
+        result = self.searcher.search(fs, self._regime_for(state.current_player), add_noise=False)
+        return int(result.chosen)
 
 
 @dataclass
@@ -120,24 +173,30 @@ def evaluate(
 class AgentSpec:
     """Picklable description of an agent so worker processes can build their own."""
 
-    kind: str  # "random" | "policy" | "mcts"
+    kind: str  # "random" | "human" | "policy" | "mcts"
     checkpoint: str | None = None
     sims: int = 200
-    opponent_mode: str = "paranoid"
+    regime: str = "self_interest"  # mcts only: "self_interest" | "paranoid" | "attack"
+    algorithm: str = "gumbel"  # mcts only
+    solver: bool = True  # mcts only: exact solver inside the tree
 
     @property
     def label(self) -> str:
-        if self.kind == "random":
-            return "random"
+        if self.kind in ("random", "human"):
+            return self.kind
         name = Path(self.checkpoint).name if self.checkpoint else "?"
         if self.kind == "policy":
             return f"policy[{name}]"
-        return f"mcts{self.sims}[{name}]"
+        extra = "" if self.solver else ",nosolver"
+        alg = "" if self.algorithm == "gumbel" else f",{self.algorithm}"
+        return f"mcts{self.sims}[{name},{self.regime}{alg}{extra}]"
 
 
 def build_agent(spec: AgentSpec, cache: dict[str, PerfectNet] | None = None) -> Agent:
     if spec.kind == "random":
         return RandomAgent()
+    if spec.kind == "human":
+        return HumanAgent()
     if spec.checkpoint is None:
         raise ValueError(f"{spec.kind} agent needs a checkpoint")
     cache = cache if cache is not None else {}
@@ -148,11 +207,9 @@ def build_agent(spec: AgentSpec, cache: dict[str, PerfectNet] | None = None) -> 
     if spec.kind == "policy":
         return PolicyAgent(net)
     if spec.kind == "mcts":
-        return MCTSAgent(
-            net,
-            MCTSConfig(n_simulations=spec.sims, dirichlet_eps=0.0, opponent_mode=spec.opponent_mode),
-            name=spec.label,
-        )
+        kw = {} if spec.solver else dict(solver_cards_self=0, solver_cards_versus=0)
+        cfg = SearchConfig(n_simulations=spec.sims, algorithm=spec.algorithm, **kw)
+        return MCTSAgent(net, cfg, name=spec.label, regime=spec.regime, seed=0)
     raise ValueError(f"Unknown agent kind {spec.kind!r}")
 
 
@@ -187,6 +244,12 @@ def _play_one(agent_a: Agent, agent_b: Agent, seed: int, seats_a: tuple[int, ...
     agents: list[Agent] = [agent_b] * NUM_PLAYERS
     for s in seats_a:
         agents[s] = agent_a
+    seats_b = tuple(s for s in range(NUM_PLAYERS) if s not in seats_a)
+    # Attackers target the first seat of the other side; fresh trees per game.
+    if hasattr(agent_b, "set_target"):
+        agent_b.set_target(seats_a[0])
+    if hasattr(agent_a, "set_target"):
+        agent_a.set_target(seats_b[0] if seats_b else None)
     rng = np.random.default_rng(seed)
     scores = play_match_round(agents, seed=seed, rng=rng)
     return GameOutcome(seed=seed, seats_a=seats_a, scores=scores)

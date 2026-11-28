@@ -50,13 +50,13 @@ Three rules are locked in for the rest of the build:
 
 ## What you can play against
 
-Start a server and open the table (details at the bottom). Three opponents:
+Start a server and open the table (details at the bottom). Three opponents, each a pluggable engine under `hearts/engines/`:
 
-| Opponent | What it knows | How it chooses |
-| --- | --- | --- |
-| Random | Its own legal cards | Uniform among legal plays, including the pass |
-| Human | Its own hand plus public history | A decision tree of heuristics I wrote, below |
-| Omniscient | All four hands, the current trick, tricks taken, and the match score | The trained network plus tree search |
+| Opponent | Engine | What it knows | How it chooses |
+| --- | --- | --- | --- |
+| Random | `engines/random.py` | Its own legal cards | Uniform among legal plays, including the pass |
+| Human | `engines/human.py` | Its own hand plus public history | A decision tree of heuristics I wrote, below |
+| Omniscient | `engines/omniscient.py` | All four hands, the current trick, tricks taken, and the match score | The trained network plus tree search |
 
 The website also deals passing rounds, plays until 100, and can replay a hand with every card revealed.
 
@@ -118,11 +118,15 @@ flowchart LR
 - **Policy.** A score for each of the 52 cards. Illegal cards are masked out. This is the bot's first guess at the move.
 - **Value.** A number in \[-1, 1\] for each of the four seats. Fewer round points means a higher number. A round of 0 maps to +1, a round of 26 maps to -1.
 
-**Search.** The policy is a suggestion. Search checks it. For each decision the bot runs Monte Carlo tree search with the usual PUCT rule: try moves the network likes, and also moves the search has barely tried. Each new position is scored by the value head. Finished rounds use the real score. There are no random rollouts to the end of the hand.
+**Search.** The policy is a suggestion. Search checks it. The search is Gumbel AlphaZero (`hearts/perfect/search.py`, tree in C in `csrc/tree.inc`): at the root, the network's top cards plus Gumbel noise enter a Sequential Halving tournament, each new position is scored by the value head, and the move that survives the tournament is played. Inside the tree the usual PUCT rule is available as an option (`--algorithm puct`). Three details that matter for Hearts:
 
-At the table the search budget is **400 simulations**, with no exploration noise. A forced one-card play is returned immediately. On this machine that is about **0.12 seconds** per real decision (median over 116 decisions in 3 hold rounds). Early tricks are near 0.14 seconds. The last trick is almost free, because the tree collapses to the end of the round.
+- **The last tricks are solved, not estimated.** Any position with at most 24 cards left (paranoid search) or 16 (self-interested search) is handed to an exact solver written in C (`csrc/hearts_fast.c`): alpha-beta with a transposition table for the two-sided objective, MaxN for four self-interested seats. Its answer replaces the network's guess for that subtree, and when the root itself is in range the bot plays a provably optimal card.
+- **Tiny differences stay tiny.** Gumbel's improved policy stretches the gap between the best and worst card to a fixed size. A floor of two points on that gap (`min_value_gap`) stops a 0.01-point difference between the 4♣ and the 5♣ from turning into "always the 5♣" in the training target.
+- **The position is worth what the recommended card is worth.** The value the search reports (and trains on) is the subtree value of the card it recommends, not the average over every card the tournament tried, since the first round of the tournament deliberately tries bad cards too. With a reused tree, only this search's visits decide the winner.
 
-**What "the opponents" do inside the tree.** On our turn, search picks the move that raises our value. On their turn, the default mode (`paranoid`) picks the move that lowers our value. It treats the other three players as a team whose only goal is to give us points. That is a useful worst case, and it is also wrong about Hearts in two ways: a real opponent is trying to keep their own score down, and sometimes a player wants every point on purpose so they can shoot the moon. A second mode (`self_interest`) lets every seat maximize its own value. The trained checkpoint and the live bot both use paranoid search.
+On this machine the C tree runs about **43,000 simulations per second per core** when many searches are batched (self-play), **14x** the previous Python search, and about 70 ms for a single 400-simulation decision at the table.
+
+**What "the opponents" do inside the tree.** Every seat in the tree plays by a 4x4 utility matrix. The value head still predicts raw per-seat points; `self_interest` then maximises `z_i − mean(z)` (own score minus the table mean), so a moon at 0 beats a flat 0 and taking 26 as a moon victim is better than hogging 25 of 26. In `versus(target)` one seat, the target, lowers its own score and the other three raise it: three malicious opponents against one defender. `paranoid` is `versus(me)`: assume everyone is out to get us. Self-play versus tables use a dump *ruleset* for those three seats (solver in the endgame, heuristic earlier) and only record the defender: the net trains against dumpers, never as them. The live bot defaults to paranoid (`HEARTS_OMNISCIENT_REGIME=self_interest` switches it).
 
 ## How it was trained
 
@@ -171,6 +175,30 @@ Those are fit numbers. Playing strength is a separate measurement.
 
 ## How strong it is
 
+Two kinds of measurement: head-to-head matches, and regret against an exact solver.
+
+### Regret against the exact solver
+
+`scripts/perfect_strength.py` deals seeded random positions with *k* cards per hand, solves each one exactly from three points of view (`self_interest`: four seats for themselves; `defend`: the acting seat against three attackers; `attack`: the acting seat is one of three attackers), and scores an agent's move by **regret**: how many points its card gives away versus the best card. 400 positions per bank, bank seed 2026. Lower is better; 0 means every move was optimal.
+
+`ckpt_0039` at **200 simulations**:
+
+| Bank | View | Previous search (PUCT) | New search, solver off | New search, solver on (what the bot plays) |
+| --- | --- | ---: | ---: | ---: |
+| k4 (16 cards left) | defend | 0.630 regret, 82.5% optimal | 0.453, 87.2% | **0.000, 100%** |
+| k4 | attack | not supported | 0.448, 88.0% | **0.000, 100%** |
+| k4 | self_interest | 0.627, 82.8% | 0.480, 86.5% | **0.000, 100%** |
+| k5 (20 cards) | defend | 1.175, 79.2% | | **0.000, 100%** |
+| k7 (28 cards) | defend | 1.300, 76.5% | | **0.242, 92.8%** |
+| k7 | attack | not supported | | **0.107, 96.0%** |
+| k7 | self_interest | 1.093, 77.0% | | 1.140, 74.2% |
+
+Same network in every column. The Gumbel search alone takes about 25% off the previous regret at equal simulations; the solver makes the endgame exact and cuts the 28-card defend regret by 5x. The `self_interest` view is the loose one: a MaxN "optimal" move depends on how ties between the other seats are broken, so it is a weaker ground truth than the two-sided views, and the 16-card MaxN horizon does not reach a 28-card position. The full reports are in `artifacts/perfect/strength/`; `pytest -m strength` re-checks these numbers against thresholds in `tests/test_strength.py`.
+
+The raw policy head, no search, is the network's own strength: 0.90 regret at k4 (79.5% optimal), 1.23 at k7. That is the number the next training run has to move.
+
+### Matches
+
 The careful matches are 400 hold rounds, one seat for the bot and three for the opponent, seat rotating, **200 simulations**, no exploration noise. Lower is better. An even split of a normal round is **6.5** points.
 
 | Match | Bot | Opponents' average | Gap (95% CI) | Under the other three's average | Lowest score at the table (25% if the four seats are equal) |
@@ -195,16 +223,20 @@ Against random the same "lowest score" count was 67.5%, because the bot was hand
 
 Each iteration also played a 40-round spot check at 50 simulations. Those numbers jump around (iteration 39's spot check scored 4.1 against random, much worse than the 400-round match). The 400-round table above is the one to quote.
 
-## The fair player, started and not trained
+## Layout
 
-A second stack already exists for a player who cannot see the other hands. It is not what the website serves.
+| Path | Role |
+| --- | --- |
+| `hearts/{cards,rules,state,config}.py` | Core rules engine |
+| `hearts/encode.py`, `hearts/legal.py` | Public observation + legal-move mask (Human uses these) |
+| `hearts/engines/` | Pluggable opponents: random, human, omniscient (+ puzzle for the UI) |
+| `hearts/perfect/` | All-seeing network, search, self-play, strength |
+| `hearts/api/`, `web/` | Browser table |
+| `csrc/` | Bitboard engine, exact solvers, search tree |
+| `scripts/perfect_*.py` | Train, arena, strength CLIs |
+| `artifacts/` | Checkpoints (gitignored); live bot reads `artifacts/perfect/latest.pt` |
 
-- **Public observation** (`hearts/encode.py`). Own hand, every card already played, who played it, which trick, whether they followed suit, points taken, hearts broken. Unseen cards are left unknown.
-- **Card transformer** (`hearts/model.py`). One token per card plus a global token, **2,198,802** parameters, policy head over 52 cards and a single value for the acting player.
-- **PIMC** (`hearts/pimc.py`). Perfect Information Monte Carlo: shuffle the unknown cards into the three hidden hands so the sizes match, play each legal card in that imagined deal, roll the rest of the round out with the transformer, and pick the card whose average ending is best. The shuffle is uniform. It does not use the trained all-seeing network.
-- **Training loop** (`hearts/train/`, `scripts/self_play_train.py`). Self-play, a replay shard, and a policy-plus-value loss. There is no large training run and no saved checkpoint for this network.
-
-**87** automated tests cover the rules, both encoders, both networks, search, PIMC, the heuristic, and the API.
+Automated tests cover the rules, encoders, the C engine against the Python rules, the exact solvers, search, strength suite, self-play data, the heuristic engine, and the API. `pytest -m strength` measures a real checkpoint against the solver when `HEARTS_STRENGTH_CKPT` is set.
 
 ## Where this goes next
 
@@ -245,22 +277,30 @@ uvicorn hearts.api.app:app --reload
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and pick Random, Human, or Omniscient. Omniscient reads `artifacts/perfect/latest.pt`. Override the checkpoint with `HEARTS_PERFECT_CKPT` and the simulation count with `HEARTS_PERFECT_SIMS` (default 400).
 
-Train another all-seeing checkpoint, or continue this one:
+Build the C extension (bitboard engine, exact solvers, search tree) once after cloning or editing `csrc/`:
 
 ```bash
-python scripts/perfect_self_play.py --iterations 40 --games 256 --sims 200 \
-  --replay-window 20 --epochs 2 --workers 9 --eval-games 40 --out artifacts/perfect
-
-python scripts/perfect_self_play.py --resume artifacts/perfect/latest.pt --iterations 5 \
-  --games 256 --sims 200 --replay-window 20 --epochs 2 --out artifacts/perfect
+python setup.py build_ext --inplace
 ```
 
-Repeat the strength match:
+Train the next all-seeing checkpoint. The v2 loop (`scripts/perfect_self_play.py`) plays a mix of tables (self-interested equals, one defender against three dump-ruleset attackers, tables with weak seats, deals after a heuristic pass). The network sees card locations plus scores and the current trick (led suit, who is winning, points on the trick), not the objective. The value head predicts the acting seat's points relative to the other three. Policy targets are self-preservation moves: ordinary self-play and the defender at a dump table. The dumpers' own moves are not stored. A checkpoint is promoted only if it does not lose to the previous best. `ckpt_0039` under `artifacts/perfect/` is still the strongest published checkpoint:
 
 ```bash
+python scripts/perfect_self_play.py --out artifacts/perfect_v2 --resume auto \
+  --iterations 150 --total-iterations 150 --games 1024 --sims 800 --cheap-sims 150 \
+  --workers 9 --batch-size 1024 --max-steps 600 --replay-window 16
+```
+
+Measured before launch: 1024 games take about 110 s on 9 workers, so an iteration is 3 to 4 minutes including the gate. Point the live bot at the result with `HEARTS_PERFECT_CKPT=artifacts/perfect_v2/latest.pt`.
+
+Measure a checkpoint against the exact solver, and play matches (including three malicious copies against a paranoid defender):
+
+```bash
+python scripts/perfect_strength.py --ckpt artifacts/perfect/ckpt_0039.pt --sims 50 200 800 \
+  --out artifacts/perfect/strength/report.json
 python scripts/perfect_arena.py --a artifacts/perfect/ckpt_0039.pt --sims 200 --games 400
-python scripts/perfect_arena.py --a artifacts/perfect/ckpt_0039.pt \
-  --b artifacts/perfect/ckpt_0014.pt --sims 200 --games 400
+python scripts/perfect_arena.py --a artifacts/perfect/ckpt_0039.pt --b artifacts/perfect/ckpt_0039.pt \
+  --regime paranoid --b-regime attack --sims 200 --games 400
 ```
 
 Tests:

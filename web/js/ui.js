@@ -23,11 +23,11 @@ export function showWelcome(show) {
   document.body.classList.toggle("game-active", !show);
 }
 
-export function setChromeVisibility({ gameActive, hideNewGame = false }) {
+export function setChromeVisibility({ gameActive, hideNewGame = false, puzzle = false }) {
   const showNewGame = gameActive && !hideNewGame;
   document.getElementById("btn-new-game").classList.toggle("hidden", !showNewGame);
   document.getElementById("round-badge").classList.toggle("hidden", !gameActive);
-  document.getElementById("pass-pattern").classList.toggle("hidden", !gameActive);
+  document.getElementById("pass-pattern").classList.toggle("hidden", !gameActive || puzzle);
   document.getElementById("review-controls").classList.toggle("hidden", !gameActive);
 }
 

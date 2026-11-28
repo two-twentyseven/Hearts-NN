@@ -108,6 +108,7 @@
 }
 
 .hand-card__index {
+  pointer-events: none;
   display: flex;
   flex-direction: column;
   align-items: center;

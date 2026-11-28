@@ -1,4 +1,4 @@
-"""Perfect-information Hearts: encoder, policy/value net, paranoid MCTS, self-play loop.
+"""Perfect-information Hearts: encoder, policy/value net, search, self-play loop.
 
 Everything in this package sees all four hands. It depends only on the rules
 engine (``hearts.cards``, ``hearts.rules``, ``hearts.state``, ``hearts.config``).
@@ -15,13 +15,10 @@ from hearts.perfect.encode import (
     rotate_to_relative,
 )
 from hearts.perfect.game import card_from_id, new_hold_round
-from hearts.perfect.mcts import MCTSConfig, MCTSResult, run_mcts, select_action
 from hearts.perfect.model import PerfectNet, PerfectOutput
 
 __all__ = [
     "GLOBAL_DIM",
-    "MCTSConfig",
-    "MCTSResult",
     "NUM_LOCATIONS",
     "PerfectNet",
     "PerfectObs",
@@ -33,6 +30,4 @@ __all__ = [
     "normalize_points",
     "rotate_to_absolute",
     "rotate_to_relative",
-    "run_mcts",
-    "select_action",
 ]

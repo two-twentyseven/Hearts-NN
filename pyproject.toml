@@ -18,5 +18,9 @@ build-backend = "setuptools.build_meta"
 where = ["."]
 include = ["hearts*"]
 
+[tool.setuptools.package-data]
+hearts = ["puzzles.json"]
+
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "benchmarks"]
+markers = ["strength: slow measurements of a real checkpoint against the exact solver"]

@@ -1,4 +1,4 @@
-import { initGame } from "./game.js?v=8";
+import { initGame } from "./game.js?v=14";
 import { showError } from "./ui.js";
 
 document.addEventListener("DOMContentLoaded", () => {

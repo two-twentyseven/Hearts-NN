@@ -73,6 +73,18 @@ def normalize_scores(round_scores) -> np.ndarray:
     return np.asarray([normalize_points(p) for p in round_scores], dtype=np.float32)
 
 
+def relative_round_points(round_scores) -> np.ndarray:
+    """Own points minus the table mean.
+
+    A normal round sums to 26 (mean 6.5); a moon sums to 78 (mean 19.5). That is
+    the quantity ``self_interest`` minimizes: shooting the moon at 0 is −19.5,
+    a flat 0 is only −6.5, a moon victim at 26 is +6.5 (same as a 13–13 QS-stop),
+    and hogging 25 of 26 is +18.5.
+    """
+    p = np.asarray(round_scores, dtype=np.float64)
+    return p - p.mean()
+
+
 def encode_perfect(state: GameState, acting: int) -> PerfectObs:
     """Encode ``state`` from ``acting``'s seat with every card's holder visible."""
     locations = np.full(DECK_SIZE, -1, dtype=np.int64)

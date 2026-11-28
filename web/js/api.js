@@ -88,10 +88,26 @@ export function playCard(gameId, cardId) {
   });
 }
 
-export function tickGame(gameId) {
-  return request(`/games/${gameId}/tick`, { method: "POST" });
+export function health() {
+  return request("/health");
+}
+
+export function tickGame(gameId, simulations) {
+  const body = simulations == null ? {} : { simulations };
+  return request(`/games/${gameId}/tick`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 export function nextRound(gameId) {
   return request(`/games/${gameId}/next-round`, { method: "POST" });
+}
+
+export function listPuzzles() {
+  return request("/puzzles");
+}
+
+export function startPuzzle(name) {
+  return request(`/puzzles/${encodeURIComponent(name)}`, { method: "POST" });
 }

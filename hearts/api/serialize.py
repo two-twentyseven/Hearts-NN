@@ -136,6 +136,10 @@ def state_for_viewer(
         "tricks_won_counts": [
             len(cards) // NUM_PLAYERS for cards in state.tricks_won
         ],
+        "tricks_won": [
+            [card_to_id(card) for card in sort_cards(cards)]
+            for cards in state.tricks_won
+        ],
         "hearts_broken": state.hearts_broken,
         "scores": list(state.scores),
         "last_round_scores": (

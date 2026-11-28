@@ -13,6 +13,10 @@ Examples
 
   # Later checkpoint vs earlier checkpoint, both with search.
   python scripts/perfect_arena.py --a artifacts/perfect/ckpt_0014.pt --b artifacts/perfect/ckpt_0004.pt --sims 200
+
+  # Bulletproof test: A defends (paranoid) against three copies of itself that only want A to lose.
+  python scripts/perfect_arena.py --a artifacts/perfect/ckpt_0014.pt --b artifacts/perfect/ckpt_0014.pt \
+      --regime paranoid --b-regime attack --sims 200
 """
 
 from __future__ import annotations
@@ -26,12 +30,12 @@ from pathlib import Path
 from hearts.perfect.arena import AgentSpec, MatchStats, run_match
 
 
-def _spec(path: str | None, sims: int, opponent_mode: str) -> AgentSpec:
-    if path is None or path.lower() == "random":
-        return AgentSpec(kind="random")
+def _spec(path: str | None, sims: int, regime: str, algorithm: str, solver: bool) -> AgentSpec:
+    if path is None or path.lower() in ("random", "human"):
+        return AgentSpec(kind="random" if path is None else path.lower())
     if sims <= 0:
         return AgentSpec(kind="policy", checkpoint=str(Path(path)))
-    return AgentSpec(kind="mcts", checkpoint=str(Path(path)), sims=sims, opponent_mode=opponent_mode)
+    return AgentSpec(kind="mcts", checkpoint=str(Path(path)), sims=sims, regime=regime, algorithm=algorithm, solver=solver)
 
 
 def _report(stats: MatchStats, spec_a: AgentSpec, spec_b: AgentSpec, seconds: float) -> None:
@@ -55,19 +59,25 @@ def _report(stats: MatchStats, spec_a: AgentSpec, spec_b: AgentSpec, seconds: fl
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--a", required=True, help="Checkpoint for agent A (or 'random')")
-    p.add_argument("--b", default="random", help="Checkpoint for agent B, or 'random' (default)")
+    p.add_argument("--b", default="random", help="Checkpoint for agent B, 'random' (default) or 'human' (heuristic bot)")
     p.add_argument("--sims", type=int, default=200, help="MCTS simulations for A (0 = raw policy, no search)")
     p.add_argument("--b-sims", type=int, default=None, help="MCTS simulations for B when B is a checkpoint (default: --sims)")
     p.add_argument("--games", type=int, default=400)
     p.add_argument("--seats-a", type=int, default=1, choices=[1, 2, 3], help="How many seats A occupies per round")
-    p.add_argument("--opponent-mode", choices=["paranoid", "self_interest"], default="paranoid")
+    p.add_argument("--regime", choices=["self_interest", "paranoid", "attack"], default="self_interest",
+                   help="Search objective for A: play for itself, defend against everyone, or attack B's first seat")
+    p.add_argument("--b-regime", choices=["self_interest", "paranoid", "attack"], default="self_interest",
+                   help="Search objective for B when B is a checkpoint ('attack' = three malicious opponents vs A)")
+    p.add_argument("--algorithm", choices=["gumbel", "puct"], default="gumbel")
+    p.add_argument("--no-solver", action="store_true", help="Disable the exact endgame solver inside the tree")
     p.add_argument("--seed", type=int, default=12345)
     p.add_argument("--workers", type=int, default=0, help="Processes (0 = cpu_count-1)")
     p.add_argument("--json", type=Path, default=None, help="Also write per-round outcomes to this file")
     args = p.parse_args()
 
-    spec_a = _spec(args.a, args.sims, args.opponent_mode)
-    spec_b = _spec(args.b, args.b_sims if args.b_sims is not None else args.sims, args.opponent_mode)
+    spec_a = _spec(args.a, args.sims, args.regime, args.algorithm, not args.no_solver)
+    spec_b = _spec(args.b, args.b_sims if args.b_sims is not None else args.sims, args.b_regime, args.algorithm,
+                   not args.no_solver)
     workers = args.workers if args.workers > 0 else max(1, (os.cpu_count() or 2) - 1)
     print(f"playing {args.games} rounds: {spec_a.label} vs {spec_b.label} ({workers} workers)")
     t0 = time.time()

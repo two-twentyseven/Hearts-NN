@@ -5,11 +5,13 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from hearts.api.app import (
     CreateGameRequest,
     PassRequest,
     PlayRequest,
+    TickRequest,
     create_game,
     health,
     play_card,
@@ -106,6 +108,22 @@ def test_api_omniscient_game_flow(omniscient: OmniscientBot) -> None:
     ticked = tick_bot(game_id)
     assert ticked["action"]["type"] == "play"
     card_from_id(ticked["action"]["card"])  # valid id
+
+
+def test_tick_budget_is_clamped_and_zero_still_plays(omniscient: OmniscientBot) -> None:
+    assert health()["omniscient_sims_max"] == 2000
+    with pytest.raises(ValidationError):
+        TickRequest(simulations=2001)
+    with pytest.raises(ValidationError):
+        TickRequest(simulations=-1)
+    state = create_game(CreateGameRequest(difficulty="omniscient"))
+    game_id = state["game_id"]
+    state = submit_pass(game_id, PassRequest(cards=state["hand"][:3]))
+    if state["current_player"] == state["viewer"]:
+        state = play_card(game_id, PlayRequest(card=state["legal_moves"][0]))
+    ticked = tick_bot(game_id, TickRequest(simulations=0))
+    assert ticked["action"]["type"] == "play"
+    card_from_id(ticked["action"]["card"])
 
 
 def test_api_rejects_omniscient_without_checkpoint(no_checkpoint) -> None:

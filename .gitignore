@@ -26,3 +26,7 @@ env/
 Thumbs.db
 .idea/
 .vscode/
+
+# Compiled C extension
+*.so
+build/
